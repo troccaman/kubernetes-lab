@@ -3,3 +3,8 @@
 *kubeconfig*
 kind-lab.yaml
 .kube/
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+terraform/00-basics/troccaman.txt
