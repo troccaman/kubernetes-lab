@@ -1,0 +1,19 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: web-allow-clients
+  namespace: workshop
+spec:
+  # Protects the web Pods. Other Pods are blocked unless a rule below allows them.
+  podSelector:
+    matchLabels:
+      app: web
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              role: client
+      # Same level as "from": both the label and the port must match
+      ports:
+        - port: 80

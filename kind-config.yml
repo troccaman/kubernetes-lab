@@ -1,0 +1,52 @@
+# Each node becomes a Docker container. Changes require a new cluster.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+  - role: worker
+  - role: worker
+
+# The control plane makes the decisions, for example which worker a Pod runs on.
+# The workers run the Pods, one Pod per worker.
+# Each Pod holds one container, nginx.
+# The Service and the Deployment are not tied to any node. The Service sends traffic to both Pods, and the Deployment makes sure there are always 2.
+# A namespace is a logical group, not a physical place. That is why it is not inside any node.
+
+# kind create cluster --name "$lab_cluster" --kubeconfig "$KUBECONFIG" --config kind-config.yml --wait 3m
+# kubectl create namespace workshop
+# kubectl apply -f web.yml -f service.yml
+# kubectl -n workshop get nodes
+# kubectl -n workshop get pods -o wide
+
+### Cluster Diagram
+#+--------------------------------------------------------------+
+#|  CLUSTER: kind                                               |
+#|                                                              |
+#|  +--------------------------+                                |
+#|  |  kind-control-plane      |   Controls the cluster         |
+#|  |  (API server, scheduler, |   Runs none of the Pods        |
+#|  |   controllers, etcd)     |                                |
+#|  +--------------------------+                                |
+#|               |                                              |
+#|               |  decides and gives orders                    |
+#|       +-------+------------------+                           |
+#|       v                          v                           |
+#|  +--------------------+    +--------------------+            |
+#|  |  kind-worker       |    |  kind-worker2      |            |
+#|  |                    |    |                    |            |
+#|  |  Pod web-...-6z8cd |    |  Pod web-...-twpc5 |            |
+#|  |  IP 10.244.2.2     |    |  IP 10.244.1.2     |            |
+#|  |  +--------------+  |    |  +--------------+  |            |
+#|  |  | Container:   |  |    |  | Container:   |  |            |
+#|  |  | nginx        |  |    |  | nginx        |  |            |
+#|  |  +--------------+  |    |  +--------------+  |            |
+#|  +--------------------+    +--------------------+            |
+#|            ^                         ^                       |
+#|            +------------+------------+                       |
+#|                         |                                    |
+#|         Service: front-desk  (finds Pods with app=web)       |
+#|         Deployment: web      (keeps 2 Pods running)          |
+#|                                                              |
+#|  Namespace "workshop" holds the Pods, the Service and        |
+#|  the Deployment. It spans all nodes.                         |
+#+--------------------------------------------------------------+#

@@ -1,11 +1,11 @@
 apiVersion: v1
 kind: Service
 metadata:
-  name: front-desk
+  name: front-desk # Clients use this name: http://front-desk/
   namespace: workshop
 spec:
   selector:
-    app: web
+    app: web # Sends traffic to Pods with this label
   ports:
-    - port: 80
-      targetPort: 80
+    - port: 80 # Service port
+      targetPort: 80 # NGINX port in the Pod

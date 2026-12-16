@@ -1,0 +1,5 @@
+# Cluster data and credentials
+*.db
+*kubeconfig*
+kind-lab.yaml
+.kube/
