@@ -23,6 +23,12 @@ locals {
 resource "kubernetes_namespace_v1" "workshop" {
     metadata {
         name = "workshop"
+
+        # Pod Security: block unsafe Pods, warn about the strictest level
+        labels = {
+            "pod-security.kubernetes.io/enforce" = var.pod_security_level
+            "pod-security.kubernetes.io/warn"    = "restricted"
+        }
     }
 }
 

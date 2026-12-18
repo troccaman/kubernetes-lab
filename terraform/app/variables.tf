@@ -14,3 +14,14 @@ variable "image" {
     type        = string
     default     = "nginx:stable-alpine"
 }
+
+variable "pod_security_level" {
+    description = "Pod security level enforced in the namespace"
+    type        = string
+    default     = "baseline"
+
+    validation {
+        condition = contains(["privileged", "baseline", "restricted"], var.pod_security_level)
+        error_message = "pod_security_level must be privileged, baseline or restricted."
+    }
+}
