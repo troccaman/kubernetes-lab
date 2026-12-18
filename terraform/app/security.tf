@@ -19,7 +19,7 @@ resource "kubernetes_role_binding_v1" "viewer" {
     role_ref {
         api_group = "rbac.authorization.k8s.io"
         kind      = "ClusterRole"
-        name      = "view" # Read onkly
+        name      = "view" # Read only
     }
 
     subject {

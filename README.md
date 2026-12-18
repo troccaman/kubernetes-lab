@@ -1,10 +1,22 @@
 # Kubernetes basics with kind
 
-This lab runs the NGINX web server on a local Kubernetes cluster. It starts with a single Pod and adds a Deployment, a Service, a cluster with three nodes, backups and access rules.
+This lab runs the NGINX web server on a local Kubernetes cluster. It starts with a single Pod and adds a Deployment, a Service, a cluster with three nodes, backups and access rules. Then the same setup is built again with Terraform, so the whole cluster is described in code.
 
 The cluster runs locally with [kind](https://kind.sigs.k8s.io/), which runs Kubernetes inside Docker.
 
+## Contents
+
+- [Key terms](#key-terms)
+- [Project files](#project-files)
+- [Part 1: Steps with kubectl](#part-1-steps-with-kubectl) (steps 1 to 12)
+- [Part 2: Steps with Terraform](#part-2-steps-with-terraform) (steps 13 to 17)
+- [Why more than one replica](#why-more-than-one-replica)
+- [Summary](#summary)
+- [Clean up](#clean-up)
+
 ## Key terms
+
+### Kubernetes
 
 | Term | What it is |
 |---|---|
@@ -22,6 +34,27 @@ The cluster runs locally with [kind](https://kind.sigs.k8s.io/), which runs Kube
 | Pod Security Standards | Three built-in security levels for Pods: `privileged`, `baseline` and `restricted`. |
 | NetworkPolicy | Rules for which Pods may connect to which other Pods. |
 
+### Terraform
+
+| Term | What it is |
+|---|---|
+| Terraform | A tool that creates infrastructure from code files (`.tf`). The files describe the result, and Terraform works out the steps. |
+| Provider | A plugin that lets Terraform talk to a system, such as kind or Kubernetes. |
+| Resource | One thing Terraform creates and keeps track of, such as a file, a cluster or a Deployment. |
+| State | The file `terraform.tfstate`, where Terraform records what it has created. It compares the state with the code to decide what to change. |
+| Variable | An input value, so the same code can be used with different settings. |
+| Output | A value Terraform prints after `terraform apply`. |
+
+The basic Terraform commands, used in every folder in Part 2:
+
+| Command | What it does |
+|---|---|
+| `terraform init` | Downloads the providers the folder needs. Run once per folder. |
+| `terraform plan` | Shows what would be added, changed or destroyed, without doing it. |
+| `terraform apply` | Shows the plan again and makes the changes after you type `yes`. |
+| `terraform output` | Prints the outputs again. |
+| `terraform destroy` | Deletes everything the folder created. |
+
 ## Project files
 
 ```
@@ -34,11 +67,29 @@ The cluster runs locally with [kind](https://kind.sigs.k8s.io/), which runs Kube
 ├── kind-config.yml                    Cluster layout: one control plane and two workers
 ├── backup-workshop.yml                Backup of the Deployment and the Service, exported from the cluster
 ├── etcd-snapshot.db                   Backup of the whole cluster database (etcd), not in Git
-├── .gitignore                         Keeps database files and kubeconfig files out of Git
-└── docs/screenshots/                  Terminal output from steps 1 to 6
+├── .gitignore                         Keeps database files, kubeconfig files and Terraform state out of Git
+├── docs/screenshots/                  Terminal output from steps 1 to 6
+└── terraform/
+    ├── 00-basics/
+    │   └── main.tf                    First exercise: creates a text file on this computer
+    ├── cluster/
+    │   ├── main.tf                    The kind cluster: one control plane and the workers
+    │   ├── variables.tf               worker_count: how many workers (1 to 3)
+    │   ├── outputs.tf                 Cluster name, API address and kubeconfig path
+    │   └── kubeconfig                 Connection file for the cluster, created by Terraform, not in Git
+    └── app/
+        ├── main.tf                    Namespace, Deployment and Service (same as web.yml and service.yml)
+        ├── security.tf                ServiceAccount, RoleBinding and NetworkPolicy
+        ├── variables.tf               replicas, image and pod_security_level
+        ├── terraform.tfvars           The values used in this lab
+        └── outputs.tf                 Prints replicas and image
 ```
 
-### `web.yml`
+Each Terraform folder also gets a `.terraform/` folder (downloaded providers) and a `.terraform.lock.hcl` file (the exact provider versions). The lock file is in Git, the `.terraform/` folder is not.
+
+### Kubernetes files (Part 1)
+
+#### `web.yml`
 
 Creates a Deployment named `web` in the `workshop` namespace. It has these important parts:
 
@@ -48,19 +99,63 @@ Creates a Deployment named `web` in the `workshop` namespace. It has these impor
 - `resources.limits` is the most CPU (`250m`, a quarter of a core) and memory (`128Mi`) each container may use.
 - `securityContext` sets `allowPrivilegeEscalation: false`, so a process cannot gain more privileges than the one that started it.
 
-### `service.yml`
+#### `service.yml`
 
 Creates a Service named `front-desk` in the `workshop` namespace. Its `selector` matches Pods with the label `app: web`. `port` is the port clients connect to, and `targetPort` is the port NGINX listens on inside the Pod. Both are 80.
 
-### `network-policy.yml`
+#### `network-policy.yml`
 
 Creates a NetworkPolicy named `web-allow-clients` in the `workshop` namespace. `podSelector` picks the Pods to protect (`app: web`). The `ingress` rule allows traffic from Pods with the label `role: client`, on port 80 only. Connections from all other Pods are blocked.
 
-### `kind-config.yml`
+#### `kind-config.yml`
 
 Tells kind to create three nodes: one `control-plane` and two `worker` nodes. Without this file, kind creates a single node. The diagram in the file shows an earlier cluster named `kind`, so its node and Pod names differ from those in step 7.
 
-## Steps
+### Terraform files (Part 2)
+
+#### `terraform/cluster/main.tf`
+
+Creates a kind cluster named `lab` with the community provider `tehcyx/kind`. It builds the same layout as `kind-config.yml`:
+
+- `node_image` is `kindest/node:v1.37.0`, the same Kubernetes version as in Part 1.
+- `wait_for_ready = true` makes Terraform wait until all nodes are ready.
+- `kubeconfig_path` saves the connection file as `terraform/cluster/kubeconfig`.
+- One `control-plane` node, and one `worker` node for each number in `var.worker_count`. A `dynamic "node"` block repeats the worker part that many times.
+
+#### `terraform/app/main.tf`
+
+Connects to the cluster through `../cluster/kubeconfig` and creates three resources:
+
+| Resource | Same as |
+|---|---|
+| `kubernetes_namespace_v1.workshop` | `kubectl create namespace workshop`, plus the Pod Security labels from step 11 |
+| `kubernetes_deployment_v1.web` | `web.yml`, with the same limits and `allow_privilege_escalation = false` |
+| `kubernetes_service_v1.front_desk` | `service.yml` |
+
+The label `app = "web"` is written once in `locals` and used in the Deployment selector, the Pod template and the Service. The Deployment and the Service refer to the namespace resource, so Terraform creates the namespace first.
+
+#### `terraform/app/security.tf`
+
+The access rules from steps 10 and 12, written for Terraform:
+
+- `kubernetes_service_account_v1.viewer`: the `viewer` account.
+- `kubernetes_role_binding_v1.viewer`: gives `viewer` the built-in `view` role in `workshop`.
+- `kubernetes_network_policy_v1.web_allow_clients`: only Pods with `role = "client"` may reach the web Pods, on port 80.
+
+#### Variables and `terraform.tfvars`
+
+| Variable | Folder | Default | Allowed values | Used for |
+|---|---|---|---|---|
+| `worker_count` | `cluster` | `2` | 1 to 3 | Number of worker nodes |
+| `replicas` | `app` | `2` | 1 to 5 | Number of web Pods |
+| `image` | `app` | `nginx:stable-alpine` | Any image | Container image |
+| `pod_security_level` | `app` | `baseline` | `privileged`, `baseline`, `restricted` | The `enforce` label on the namespace |
+
+`terraform.tfvars` sets the values for this lab: `replicas = 3` and `image = "nginx:stable-alpine"`. Terraform reads this file automatically, so settings are changed there instead of in `main.tf`. A value outside the allowed range stops `terraform plan` with the `error_message` from the variable.
+
+---
+
+## Part 1: Steps with kubectl
 
 ### 1. Cluster created
 
@@ -285,6 +380,156 @@ Blocked traffic gives a timeout, because the connection attempt is dropped witho
 
 The backups from step 8 were taken before steps 10 to 12, so they do not include these changes.
 
+---
+
+## Part 2: Steps with Terraform
+
+In Part 1, every change was a command typed by hand. In Part 2, the same cluster and app are described in `.tf` files, and Terraform creates them. The files in Git then show exactly what runs in the cluster.
+
+The work is split into two folders, which are applied in this order:
+
+| Order | Folder | Creates | Provider |
+|---|---|---|---|
+| 1 | `terraform/cluster` | The kind cluster `lab` and its kubeconfig | `tehcyx/kind` |
+| 2 | `terraform/app` | Everything inside the cluster | `hashicorp/kubernetes` |
+
+The Terraform cluster `lab` is a new cluster, separate from the clusters in Part 1. It is not created with `kind create cluster` and has no `$lab_cluster` variable.
+
+> **Warning:** `terraform.tfstate` stores everything Terraform created, including the cluster's certificates and keys. It should not be committed to Git, so `.gitignore` excludes `*.tfstate` and `*.tfstate.*`, like the `.db` files in step 8.
+
+### 13. Terraform basics
+
+The first exercise in `terraform/00-basics` creates a plain text file, without any cluster. It shows the three parts of a Terraform file:
+
+- `terraform { required_providers { ... } }` says which provider to download: `hashicorp/local`.
+- `resource "local_file" "troccaman"` creates `troccaman.txt` with the text in `content`.
+- `output "file_path"` prints the file path after apply.
+
+```sh
+cd terraform/00-basics
+terraform init
+terraform plan
+terraform apply
+terraform destroy
+```
+
+`plan` listed one resource to add, and `apply` created the file. When `content` is changed and `apply` is run again, Terraform replaces the file to match the code. `destroy` deleted the file, and the state is now empty.
+
+`troccaman.txt` is created by Terraform, so `.gitignore` keeps it out of Git.
+
+### 14. Cluster created with Terraform
+
+```sh
+cd terraform/cluster
+terraform init
+terraform apply
+export KUBECONFIG="$(terraform output -raw kubeconfig_path)"
+kubectl config current-context
+kubectl get nodes
+```
+
+The context was `kind-lab`, and the cluster had one control plane and two workers:
+
+```
+NAME                STATUS   ROLES           VERSION
+lab-control-plane   Ready    control-plane   v1.37.0
+lab-worker          Ready    <none>          v1.37.0
+lab-worker2         Ready    <none>          v1.37.0
+```
+
+The node names start with the cluster name, `lab`. `terraform output` also prints `endpoint`, the address of the Kubernetes API, such as `https://127.0.0.1:34635`.
+
+In a new terminal, `KUBECONFIG` must be set again with the `export` line above.
+
+### 15. Web app and Service deployed with Terraform
+
+```sh
+cd terraform/app
+terraform init
+terraform apply
+kubectl -n workshop get deployments,services,pods -o wide
+```
+
+The provider reads `../cluster/kubeconfig`, so the commands must run from `terraform/app`, and the cluster from step 14 must exist.
+
+Terraform created the namespace, the Deployment `web` and the Service `front-desk`. They are the same objects as in steps 3 and 5, but no `kubectl apply` was used. Unlike the running Pods in step 11, these Pods had `allowPrivilegeEscalation: false` and the CPU and memory limits from the start.
+
+### 16. Variables added
+
+The fixed values in `main.tf` were replaced with variables:
+
+| In the code | Before | After |
+|---|---|---|
+| `cluster/main.tf` | Two separate `worker` nodes | `dynamic "node"` repeated `var.worker_count` times |
+| `app/main.tf` | `replicas = 3` | `replicas = var.replicas` |
+| `app/main.tf` | `image = "nginx:stable-alpine"` | `image = var.image` |
+
+The values for this lab are in `app/terraform.tfvars`, and `app/outputs.tf` prints them after apply:
+
+```
+image = "nginx:stable-alpine"
+replicas = "3"
+```
+
+The Deployment runs three Pods, spread over both workers:
+
+```
+NAME                   READY   STATUS    IP           NODE
+web-5449c56ddd-8x9rj   1/1     Running   10.244.2.3   lab-worker2
+web-5449c56ddd-m9n25   1/1     Running   10.244.1.2   lab-worker
+web-5449c56ddd-t7ch7   1/1     Running   10.244.2.2   lab-worker2
+```
+
+> **Note:** `web.yml` still has `replicas: 2`. The Terraform setup uses `terraform.tfvars` (3) instead, and the two do not affect each other.
+
+### 17. Access rules added with Terraform
+
+Steps 10 to 12 were written again as code. `security.tf` was added, and the Pod Security labels and the `pod_security_level` variable were added to the namespace.
+
+```sh
+terraform plan
+terraform apply
+```
+
+The result was `3 added, 1 changed`. The ServiceAccount, the RoleBinding and the NetworkPolicy were added, and the namespace was changed to get the new labels.
+
+**Tests.** The same checks as in Part 1 gave the same results:
+
+```sh
+kubectl auth can-i list pods -n workshop --as=system:serviceaccount:workshop:viewer
+kubectl auth can-i delete pods -n workshop --as=system:serviceaccount:workshop:viewer
+kubectl get ns workshop --show-labels
+kubectl -n workshop run bad-pod --image=nginx:stable-alpine \
+  --overrides='{"spec":{"containers":[{"name":"bad-pod","image":"nginx:stable-alpine","securityContext":{"privileged":true}}]}}'
+kubectl -n workshop run test1 --image=busybox --rm -it --restart=Never -- wget -qO- -T 3 http://front-desk/
+kubectl -n workshop run test2 --image=busybox --labels=role=client --rm -it --restart=Never -- wget -qO- -T 3 http://front-desk/
+```
+
+| Test | Result |
+|---|---|
+| `viewer` may list Pods | `yes` |
+| `viewer` may delete Pods | `no` |
+| Namespace labels | `enforce=baseline` and `warn=restricted` |
+| `bad-pod`, a privileged Pod | `Forbidden: violates PodSecurity "baseline:latest"` |
+| `test1`, without `role=client` | `wget: download timed out` |
+| `test2`, with `role=client` | The NGINX welcome page |
+
+`bad-pod` is a new test. It shows that `enforce=baseline` blocks a Pod that asks for `privileged: true`.
+
+**A renamed resource is replaced.** The policy was first named `web-allow-client`, without the final `s`. Both the Terraform name and the Kubernetes name were then changed to `web-allow-clients`, the name used in `network-policy.yml`. `terraform plan` showed `1 to add, 0 to change, 1 to destroy`. Terraform does not rename a resource: it deletes the old one and creates a new one.
+
+**Terraform repairs manual changes.** The policy was deleted by hand:
+
+```sh
+kubectl -n workshop delete networkpolicy web-allow-clients
+terraform plan
+terraform apply
+```
+
+`terraform plan` found that the policy was missing and showed `1 to add`, and `apply` created it again. The code decides what should exist, so changes made with `kubectl` are undone at the next `apply`.
+
+---
+
 ## Why more than one replica
 
 - If one Pod stops working, the others keep answering while Kubernetes replaces it. If the Pods run on different nodes, this also helps when a node stops.
@@ -293,15 +538,24 @@ The backups from step 8 were taken before steps 10 to 12, so they do not include
 
 ## Summary
 
+**Kubernetes**
+
 - NGINX runs inside a container, and the container runs inside a Pod.
 - The number of copies is changed by editing `replicas` in `web.yml` and applying the file again.
 - A client in the `workshop` namespace reaches the web page through the Service name, `http://front-desk/`, however many copies are running. Since step 12, the client Pod also needs the label `role: client`.
 - A deleted Deployment can be restored from a YAML backup, and it creates its Pods again.
 - A RoleBinding controls what an identity may do, Pod Security labels control which Pods are accepted, and a NetworkPolicy controls which Pods may connect.
 
+**Terraform**
+
+- The cluster and everything in it can be created from code, with `terraform apply` in `terraform/cluster` and then in `terraform/app`.
+- With Terraform, the number of copies is changed with `replicas` in `terraform.tfvars`, followed by `terraform apply`.
+- `terraform plan` shows every change before it is made.
+- Terraform makes the cluster match the code. Objects deleted by hand are created again, and renamed resources are replaced.
+
 ## Clean up
 
-Run in the terminal where the cluster was created, because the command uses its variables:
+**Part 1 clusters.** Run in the terminal where the cluster was created, because the command uses its variables:
 
 ```sh
 kind delete cluster --name "$lab_cluster" --kubeconfig "$KUBECONFIG"
@@ -312,4 +566,13 @@ Older clusters are deleted by name:
 ```sh
 kind get clusters
 kind delete cluster --name <cluster-name>
+```
+
+**Part 2 cluster.** Destroy the app first, because it needs the cluster's kubeconfig, and then the cluster:
+
+```sh
+cd terraform/app
+terraform destroy
+cd ../cluster
+terraform destroy
 ```
