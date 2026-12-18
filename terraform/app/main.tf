@@ -12,6 +12,13 @@ provider "kubernetes" {
     config_path = "../cluster/kubeconfig"
 }
 
+# Values used in several places. Change once, used everywhere
+locals {
+    labels = {
+        app = "web"
+    }
+}
+
 # Same as: kubectl create namespace workshop
 resource "kubernetes_namespace_v1" "workshop" {
     metadata {
@@ -26,24 +33,20 @@ resource "kubernetes_deployment_v1" "web" {
         namespace = kubernetes_namespace_v1.workshop.metadata[0].name # Created after the namespace
     }
     spec {
-        replicas = 3
+        replicas = var.replicas # Was: replicas = 3
         selector {
-            match_labels = {
-                app = "web" # Must match the Pod label below
-            }
+            match_labels = local.labels # In the Deployment selector
         }
 
         template {
             metadata {
-                labels = {
-                    app = "web"
-                }
+                labels = local.labels # In the Pod template
             }
 
         spec {
             container {
                 name  = "web"
-                image = "nginx:stable-alpine"
+                image = var.image # Was: image = "nginx:stable-alpine"
 
                 resources {
                     limits = {
@@ -69,9 +72,7 @@ resource "kubernetes_service_v1" "front_desk" {
     }
 
     spec {
-        selector = {
-            app = "web" # Sends traffic to Pods with this label
-        }
+        selector = local.labels # In the Service
 
         port {
             port        = 80

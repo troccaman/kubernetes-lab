@@ -9,7 +9,7 @@ terraform {
 
 provider "kind" {}
 
-# THe same cluster as kind-config.yml: 1 control plane and 2 workers.
+# The same cluster as kind-config.yml: 1 control plane and 2 workers.
 resource "kind_cluster" "lab" {
     name            = "lab"
     node_image      = "kindest/node:v1.37.0"                # Same Kubernetes version as before
@@ -23,13 +23,11 @@ resource "kind_cluster" "lab" {
     node {
       role = "control-plane" # Makes the decisions
     }
-    node {
-      role = "worker" # Runs the Pods
-    }
-    node {
-      role = "worker"
+    dynamic "node" {
+      for_each = range(var.worker_count)
+      content {
+        role = "worker"
+      }
     }
   }
 }
-
-# 4. Create outputs.tf
